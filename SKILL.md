@@ -23,7 +23,7 @@ description: Create or revise editable research apparatus, workflow, route, mech
 
 ## 3. 先保存可用交付件
 
-装置走[接口分支](references/apparatus.md)，装置、工艺与路线可用[绘图工具](references/interface.md)。填入真实输入的值与单位后，用 `scripts/chart.py` 或其他合适工具生成数据图。读取生物机制类原始图、图注与方法后再画其关系。用 `scripts/patch_svg.py` 做可定位的原图修改。复杂结构可直接绘制 SVG，保留可审计对象。导出按[真实导出与预览](references/delivery.md)。
+装置走[接口分支](references/apparatus.md)，装置、工艺与路线可用[绘图工具](references/interface.md)。填入真实输入的值与单位后，用 `scripts/chart.py` 或其他合适工具生成数据图。机制图按[原图取证与关系符号](references/mechanism.md)核对实际图页、图注、正文和每条边的效应及方向。用 `scripts/patch_svg.py` 做可定位的原图修改。复杂结构可直接绘制 SVG，保留可审计对象。导出按[真实导出与预览](references/delivery.md)。
 
 每完成一张图，就把可编辑源和已生成的目标导出件写入 `/app/output`，立即更新 `result.json` 的真实状态、产物路径与已知缺项。先检查文件能打开、关键名称与端点和材料一致、JSON 包含原始契约的字段及 `case_id`。遇到某个导出失败，先保存可用源和其他已完成文件，再处理剩余交付物。
 
@@ -66,3 +66,5 @@ python3 scripts/chart.py examples/readings.csv examples/bar.json /tmp/bar.svg
 python3 scripts/audit_coverage.py examples/water-plan.json examples/water-coverage.json \
   --input-root examples --output-root /tmp/water-demo --report /tmp/water-demo/coverage-report.json
 ```
+
+机制符号的非生物合成示例见 `examples/control-source.txt`。运行 `python3 scripts/draw.py examples/control-mechanism.json /tmp/control.svg`，核对实心箭头、抑制钝端和无箭头虚线分别对应三条来源关系。

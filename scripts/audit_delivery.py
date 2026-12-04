@@ -170,6 +170,63 @@ def inspect_pdf(path):
     return len(reader.pages), [float(page.mediabox.width), float(page.mediabox.height)]
 
 
+def inspect_pdf_content(path):
+    """Inspect used PDF fonts and paint operators, including nested form objects."""
+    try:
+        from pypdf import PdfReader
+        from pypdf.generic import ContentStream
+    except ImportError:
+        raise ValueError("pypdf is needed for optional PDF font and vector checks") from None
+
+    def resolve(value):
+        return value.get_object() if value is not None else {}
+
+    def font_details(font):
+        kind = str(font.get("/Subtype", "unknown"))
+        actual = [resolve(entry) for entry in font.get("/DescendantFonts", [])] or [font]
+        descriptors = [resolve(entry.get("/FontDescriptor")) for entry in actual]
+        embedded = (bool(font.get("/CharProcs")) if kind == "/Type3" else
+                    all(any(k in d for k in ("/FontFile", "/FontFile2", "/FontFile3")) for d in descriptors))
+        return str(font.get("/BaseFont", "(unnamed)")),kind,embedded
+
+    from pypdf.errors import PdfReadError
+    try:
+        reader = PdfReader(path)
+    except PdfReadError as exc:
+        raise ValueError(f"invalid PDF: {exc}") from exc
+    fonts = set()
+    raster = 0
+    vector = 0
+    paint = {b"S",b"s",b"f",b"F",b"f*",b"B",b"B*",b"b",b"b*",b"sh"}
+
+    def scan(stream, resources, stack):
+        nonlocal raster, vector
+        if stream is None:
+            return
+        for args, op in ContentStream(stream, reader).operations:
+            if op in paint:
+                vector += 1
+            elif op == b"Tf":
+                font = resolve(resolve(resources.get("/Font")).get(args[0]))
+                fonts.add(font_details(font))
+            elif op == b"INLINE IMAGE":
+                raster += 1
+            elif op == b"Do":
+                obj = resolve(resolve(resources.get("/XObject")).get(args[0]))
+                kind = obj.get("/Subtype")
+                if kind == "/Image":
+                    raster += 1
+                elif kind == "/Form":
+                    need(id(obj) not in stack, "recursive PDF form")
+                    scan(obj, resolve(obj.get("/Resources")) or resources, stack | {id(obj)})
+
+    for page in reader.pages:
+        scan(page.get_contents(), resolve(page.get("/Resources")), set())
+    return {"fonts":[{"name":name,"kind":kind,"embedded":embedded}
+                     for name,kind,embedded in sorted(fonts)],
+            "image_draws":raster,"vector_paints":vector}
+
+
 def export_check(output, svg, entry):
     png = file_under(output, entry["png"])
     pdf = file_under(output, entry["pdf"])
@@ -186,8 +243,20 @@ def export_check(output, svg, entry):
     pages, size = inspect_pdf(pdf)
     need(pages == 1 and all(abs(actual-expected*.75) < 1 for actual, expected in zip(size, (w, h))),
          "PDF page count or size differs from SVG")
-    return {"dpi": dpi, "png_px": pixels, "pdf_pt": size, "source_sha256": proof["source_sha256"],
-            "visual_review": "required separately"}
+    result = {"dpi": dpi, "png_px": pixels, "pdf_pt": size, "source_sha256": proof["source_sha256"],
+              "visual_review": "required separately"}
+    if any(entry.get(flag) for flag in ("pdf_fonts_embedded","pdf_no_type3","pdf_vector_only")):
+        content = inspect_pdf_content(pdf)
+        if entry.get("pdf_fonts_embedded"):
+            need(content["fonts"] and all(font["embedded"] for font in content["fonts"]),
+                 "PDF must use embedded fonts")
+        if entry.get("pdf_no_type3"):
+            need(all(font["kind"]!="/Type3" for font in content["fonts"]), "PDF uses Type 3 fonts")
+        if entry.get("pdf_vector_only"):
+            need(content["image_draws"]==0 and (content["vector_paints"]>0 or content["fonts"]),
+                 "PDF does not meet vector-only policy")
+        result["pdf_content"]=content
+    return result
 
 
 def check_edit(output, input_root, svg, entry):
@@ -217,7 +286,10 @@ def mark_geometry(mapping, index, obj, raw_x, raw_y):
         center = left + (right-left)*(category-x0)/(x1-x0) + (index-(len(mapping["series"])-1)/2)*bar
         baseline = y_at(0)
         x = center - .44*bar
-        if y == 0:
+        if y == 0 and scale.get("zero_mark") == "circle":
+            tag = "circle"
+            geometry = {"cx": center, "cy": baseline, "r": 4.25}
+        elif y == 0:
             tag = "line"
             geometry = {"x1": x, "x2": x+.88*bar, "y1": baseline, "y2": baseline}
         else:
@@ -248,6 +320,7 @@ def check_chart(root, mapping, path):
         group = groups[column]
         points = [obj for obj in group if obj.get("data-row") is not None]
         expected = {}
+        expected_missing = {}
         for line, row in rows:
             raw_x, raw_y = row[x_column].strip(), row[column].strip()
             valid_x = bool(raw_x) if categorical else raw_x.lower() not in MISSING
@@ -255,6 +328,23 @@ def check_chart(root, mapping, path):
                 key = row[row_key] if row_key != "CSV line" else str(line)
                 need(key not in expected, "chart row key repeated")
                 expected[key] = (raw_x, raw_y, line)
+            elif categorical and valid_x:
+                key = row[row_key] if row_key != "CSV line" else str(line)
+                expected_missing[key] = (raw_x, line)
+        scale = mapping["scale"]
+        if categorical and "missing_y" in scale:
+            shown = [obj for obj in group if obj.get("data-missing-row") is not None]
+            need(len(shown) == len(expected_missing), "chart missing indicator count differs from CSV")
+            left, right, _, _ = scale["plot"]
+            for indicator in shown:
+                raw_x, number = expected_missing.pop(indicator.attrib["data-missing-row"])
+                slot = (scale["categories"].index(raw_x)+.5)/len(scale["categories"])
+                center = left+(right-left)*slot+(index-(len(mapping["series"])-1)/2)*scale["bar_width"]
+                need(indicator.tag == SVG+"text" and indicator.text == "×"
+                     and indicator.get("data-x")==raw_x and int(indicator.get("data-csv-line"))==number
+                     and abs(float(indicator.get("x"))-center)<=.001
+                     and abs(float(indicator.get("y"))-scale["missing_y"])<=.001,
+                     "chart missing indicator differs from CSV or its designated band")
         need(len(points) == len(expected) == series["plotted"]
              and len(rows)-len(expected) == series["omitted_missing"], "chart completeness differs from the CSV")
         for point in points:

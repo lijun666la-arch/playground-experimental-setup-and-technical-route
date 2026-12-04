@@ -18,7 +18,7 @@
 
 先验 CSV/TSV/表格的表头、字段定义、单位、行键、缺失、重复、排序和样本分组。只用给定数据。保留原始缺失值，断开缺失点处的连线。对比时匹配单位、轴域、条件和时间基准。误差类型与样本数以来源为准。数据映射逐项记录原列、行键、过滤、排序、单位换算、汇总和图面标记。用 Python matplotlib 或可编辑 SVG 绘制，脚本参数化并保留随附的数据定位。matplotlib SVG 用 `svg.fonttype='none'` 保留文字，PDF 用 TrueType 嵌入并检查数学文字和 CJK。验两端、异常点、每系列计数及轴尺度。转录表格时保留可追溯的数据子集及来源。
  
-线性数值折线、散点或分类分组柱状图可用标准库脚本 `python3 scripts/chart.py DATA.csv SPEC.json FIGURE.svg`。规格示例 `{"title":"温度观测","kind":"line","x_column":"time_s","x_label":"时间 (s)","y_label":"温度 (°C)","row_key":"sample","series":[{"column":"temp_c","label":"观测温度"}]}`。折线保留文件顺序，x 递减时停止，由执行者核实是否需排序。给定 `x_bounds` 或 `y_bounds` 时不得裁掉真实点。SVG 数据点保留原行标识与 x/y 值，旁车 `FIGURE.data.json` 记录输入哈希和绘制计数。柱状图用 `"kind":"bar"`，x 列为唯一类别，正负值共用零基线，缺失值留空，零值有明确标记。其他图型、轴变换、误差条或复杂编辑按订单用实际数据创建，保留具体脚本和证据。
+线性数值折线、散点或分类分组柱状图可用标准库脚本 `python3 scripts/chart.py DATA.csv SPEC.json FIGURE.svg`。规格示例 `{"title":"温度观测","kind":"line","x_column":"time_s","x_label":"时间 (s)","y_label":"温度 (°C)","row_key":"sample","series":[{"column":"temp_c","label":"观测温度"}]}`。折线保留文件顺序，x 递减时停止，由执行者核实是否需排序。给定 `x_bounds` 或 `y_bounds` 时不得裁掉真实点。SVG 数据点保留原行标识与 x/y 值，旁车 `FIGURE.data.json` 记录输入哈希和绘制计数。柱状图用 `"kind":"bar"`，x 列为唯一类别，正负值共用零基线，零值用空心圆表示。分类柱状图在横轴下方用 × 表示缺失值，数值区域不绘制缺值。其他图型、轴变换、误差条或复杂编辑按订单用实际数据创建，保留具体脚本和证据。
 
 
 ## 编辑已有图

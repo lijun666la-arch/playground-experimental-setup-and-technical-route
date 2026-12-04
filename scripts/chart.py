@@ -96,7 +96,9 @@ def render(spec, rows):
         yhi = 0.0 if max(values) == 0 and min(values) < 0 else step * math.ceil(yhi / step)
     require(all(numeric(n) for n in (xlo, xhi, ylo, yhi, xhi-xlo, yhi-ylo)),
             "axis range is too large")
-    w, h = 900, 500
+    show_missing = bool(categories and any(x is not None and any(y is None for y in values)
+                                           for _, _, x, values in rows))
+    w, h = 900, 528 if show_missing else 500
     plot_width = 572
     if categories:
         slot = max(38, max(estimated_width(category, 13) for category in categories) + 16,
@@ -130,7 +132,13 @@ def render(spec, rows):
         element(axes, "line", x1=left, y1=ys(y), x2=right, y2=ys(y), stroke="#e0e8ed")
         label(axes, f"{y:.5g}", left-9, ys(y)+5, 13)
     element(axes, "path", d=f"M {left},{top} V {bottom} H {right}", stroke="#46677e", fill="none")
-    label(axes, spec["x_label"], (left+right)/2, 465)
+    missing_y = bottom + 49
+    label(axes, spec["x_label"], (left+right)/2, 495 if show_missing else 465)
+    if categories:
+        label(root, "○  零值" if not show_missing else "○  零值     ×  缺失",
+              right+24, top+25+30*len(series), 13, "start")
+    if show_missing:
+        element(axes, "line", x1=left, y1=missing_y+12, x2=right, y2=missing_y+12, stroke="#e0e8ed")
     label(axes, spec["y_label"], 26, (top+bottom)/2).set("transform", f"rotate(-90 26 {(top+bottom)/2})")
     if categories and ylo < 0 < yhi:
         element(axes, "line", x1=left, y1=ys(0), x2=right, y2=ys(0), stroke="#46677e")
@@ -143,6 +151,10 @@ def render(spec, rows):
             y = values[i]
             if x is None or y is None:
                 command = "M"
+                if categories and x is not None:
+                    center = xs(category_index[x]) + (i - (len(series)-1)/2) * bar_width
+                    mark = label(group, "×", center, missing_y, 15, color=color, weight=700)
+                    mark.attrib.update({"data-missing-row":key,"data-csv-line":str(number),"data-x":x})
                 continue
             data = dict(fill=color, data_row=key, data_csv_line=number, data_x=x, data_y=y)
             if categories:
@@ -150,8 +162,9 @@ def render(spec, rows):
                 zero, value = ys(0), ys(y)
                 rect_x = center - bar_width*.44
                 if y == 0:
-                    element(group, "line", x1=rect_x, x2=rect_x+bar_width*.88, y1=zero, y2=zero,
-                            stroke=color, stroke_width=2, **data)
+                    data["fill"] = "#fff"
+                    element(group, "circle", cx=center, cy=zero, r=4.25, stroke=color,
+                            stroke_width=2, **data)
                 else:
                     element(group, "rect", x=rect_x, y=min(zero,value), width=bar_width*.88,
                             height=abs(zero-value), **data)
@@ -175,7 +188,8 @@ def render(spec, rows):
             element(root, "circle", cx=right+36, cy=y-5, r=3.3, fill=color)
         label(root, item["label"], right+64, y, 14, "start")
     scale = {"plot": [left, right, top, bottom], "x_domain": [xlo, xhi], "y_domain": [ylo,yhi],
-             "categories": categories, "bar_width": bar_width}
+             "categories": categories, "bar_width": bar_width,
+             "missing_y": missing_y if show_missing else None, "zero_mark": "circle" if categories else None}
     return root, plotted, scale
 
 

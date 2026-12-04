@@ -17,7 +17,12 @@ STYLES = {
     "waste": ("#884953", "6 4"),
     "sequence": ("#2b527b", ""),
     "assembly": ("#617180", "10 3 2 3"),
+    "activation": ("#146e64", ""),
+    "inhibition": ("#91434d", ""),
+    "uncertain": ("#657487", "4 4"),
+    "association": ("#6656a4", "2 4"),
 }
+UNDIRECTED = {"assembly", "association", "uncertain"}
 PORTS = {"L": (-1, 0), "R": (1, 0), "T": (0, -1), "B": (0, 1)}
 SHAPES = ("box", "tank", "circle", "junction", "decision")
 
@@ -212,10 +217,19 @@ def validate(spec):
 
     interfaces = interface_index(nodes, boxes, ids, inside, width)
 
-    def resolve(node, interface):
+    shapes = {node["id"]:node.get("shape", "box") for node in nodes}
+
+    def resolve(node, interface, offset=0):
         require(node in boxes, f"unknown component: {node}")
+        require(numeric(offset), f"{node}: invalid anchor offset")
         if interface in PORTS and spec.get("mode") != "apparatus":
-            return port(boxes[node], interface), interface, None
+            box = boxes[node]
+            dx, dy = PORTS[interface]
+            span = ((box[3]-box[1]) if dx else (box[2]-box[0]))/2
+            require(offset == 0 or (shapes[node] in ("box", "tank") and abs(offset)<=span-12),
+                    f"{node}: anchor offset outside the usable straight side")
+            return along(port(box,interface),(-dy,dx),offset), interface, None
+        require(offset == 0, f"{node}: offset belongs to explicit interface {interface}")
         require(interface in interfaces and interfaces[interface][0] == node,
                 f"{node}: unknown or missing explicit interface {interface}")
         _, record, _, tip, side = interfaces[interface]
@@ -226,8 +240,12 @@ def validate(spec):
         key, kind = edge["id"], edge["kind"]
         require(kind in STYLES, f"{key}: unknown line kind")
         ends = edge["from"], edge["to"]
-        (start, from_side, from_role), (end, to_side, to_role) = (resolve(*endpoint) for endpoint in ends)
-        directed = edge.get("directed", kind != "assembly")
+        start, from_side, from_role = resolve(*ends[0], edge.get("from_offset",0))
+        end, to_side, to_role = resolve(*ends[1], edge.get("to_offset",0))
+        directed = edge.get("directed", kind not in UNDIRECTED)
+        require(kind not in ("activation", "inhibition") or directed is True,
+                f"{key}: activation or inhibition requires a known direction")
+        require(kind != "association" or directed is False, f"{key}: association has no arrow")
         if directed:
             require(from_role != "inlet" and to_role != "outlet", f"{key}: reversed interface role")
         if edge.get("aligned"):
@@ -261,7 +279,13 @@ def validate(spec):
         kind = item["kind"]
         require(kind in STYLES and kind not in kinds and item["label"].strip(),
                 f"invalid or duplicate legend kind: {kind}")
+        legend_direction = item.get("directed", kind not in UNDIRECTED)
+        require(type(legend_direction) is bool and
+                (kind not in ("activation", "inhibition") or legend_direction) and
+                (kind != "association" or not legend_direction), f"invalid legend direction for {kind}")
         kinds.add(kind)
+    if spec.get("mode") == "mechanism":
+        require({edge["kind"] for edge in edges} <= kinds, "mechanism legend omits a used relation kind")
     require(not legend or width - 88 >= 130 * len(legend), "legend needs more horizontal space")
     for item in legend:
         require_fit(item["label"], 14, (width-88)/len(legend)-54, "legend")
@@ -395,7 +419,12 @@ def render(spec):
     for kind, (color, _) in STYLES.items():
         marker = element(defs, "marker", id=f"arrow-{kind}", viewBox="0 0 10 10", refX=10, refY=5,
                          markerWidth=4, markerHeight=4, orient="auto")
-        element(marker, "path", d="M 0,0 L 10,5 L 0,10 Z", fill=color)
+        if kind == "inhibition":
+            element(marker, "path", d="M 9,0 V 10", fill="none", stroke=color, stroke_width=2)
+        elif kind == "uncertain":
+            element(marker, "path", d="M 1,1 L 9,5 L 1,9", fill="none", stroke=color, stroke_width=1.6)
+        else:
+            element(marker, "path", d="M 0,0 L 10,5 L 0,10 Z", fill=color)
     heading = element(root, "g", id="layer-title")
     label(heading, spec["title"], 36, 42, 26, "start", weight=700)
     if spec.get("subtitle"):
@@ -405,7 +434,7 @@ def render(spec):
         group = element(edges, "g", id=edge["id"], data_source=edge["source"],
                         data_from=":".join(edge["from"]), data_to=":".join(edge["to"]), data_kind=edge["kind"])
         line(group, paths[edge["id"]], edge["kind"],
-             edge.get("directed", edge["kind"] != "assembly"))
+             edge.get("directed", edge["kind"] not in UNDIRECTED))
     nodes = element(root, "g", id="layer-nodes")
     for node in spec["nodes"]:
         draw_node(nodes, node)
@@ -430,7 +459,7 @@ def render(spec):
         for index, item in enumerate(spec["legend"]):
             kind = item["kind"]
             x = 44 + index * step
-            line(legend, [(x, y), (x+35, y)], kind, kind != "assembly")
+            line(legend, [(x, y), (x+35, y)], kind, item.get("directed", kind not in UNDIRECTED))
             label(legend, item["label"], x+47, y+5, 14, "start")
     return root
 
